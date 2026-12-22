@@ -254,6 +254,7 @@ function renderPrinter() {
   const states = { IDLE: "פנויה", RUNNING: "מדפיסה", PAUSE: "מושהית", FINISH: "סיימה", FAILED: "נכשלה", PREPARE: "מתכוננת" };
   let t = (printer.name || "המדפסת") + " · " + (states[printer.state] || printer.state || "?");
   if (printer.state === "RUNNING" && printer.progress != null) t += " " + Math.round(printer.progress) + "%";
+  if (fresh && printer.mode) t += printer.mode === "cloud" ? " · דרך הענן" : " · ברשת הביתית";
   if (!fresh) t += " · לא מחוברת כרגע";
   $("printerText").textContent = t;
 }

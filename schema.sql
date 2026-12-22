@@ -104,3 +104,5 @@ grant insert, update, delete on public.spools, public.usage_log to authenticated
 grant usage, select on sequence public.spools_id_seq to authenticated;
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
+
+alter table public.printer_status add column if not exists mode text;
