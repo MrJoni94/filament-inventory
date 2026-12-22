@@ -95,3 +95,12 @@ end $$;
 
 -- After you sign up on the site once, make yourself admin (replace the email):
 -- insert into public.admins (user_id) select id from auth.users where email = 'YOUR_EMAIL';
+
+-- table privileges (new Supabase projects don't grant these automatically; RLS still decides who writes)
+grant usage on schema public to anon, authenticated;
+grant select on public.spools, public.usage_log, public.printer_status to anon, authenticated;
+grant select on public.admins to authenticated;
+grant insert, update, delete on public.spools, public.usage_log to authenticated;
+grant usage, select on sequence public.spools_id_seq to authenticated;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
