@@ -1,0 +1,16 @@
+name = "joni-filaments-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+SUPABASE_URL = "https://hmybopgtywlkppbhwpvo.supabase.co"
+PRINTER_SERIAL = "31B8BP5B0801994"
+BAMBU_MQTT_HOST = "us.mqtt.bambulab.com"
+
+# Secret (set with: wrangler secret put SUPABASE_SECRET):
+#   SUPABASE_SECRET  - Supabase secret key (sb_secret_...)
+# The Bambu access token lives in Supabase table public.worker_kv (service role only).

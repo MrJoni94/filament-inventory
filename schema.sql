@@ -106,3 +106,13 @@ grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
 
 alter table public.printer_status add column if not exists mode text;
+
+-- private key/value store for the Cloudflare worker (Bambu token). No grants to anon/authenticated.
+create table if not exists public.worker_kv (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz default now()
+);
+alter table public.worker_kv enable row level security;
+revoke all on public.worker_kv from anon, authenticated;
+grant all on public.worker_kv to service_role;
