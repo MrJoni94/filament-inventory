@@ -124,15 +124,15 @@ body.admin .admin-only{display:revert}
   <section id="tab-inv">
     <div class="stats">
       <div class="stat"><b class="num" id="sAms">–</b><span>סלילים טעונים ב-AMS</span></div>
-      <div class="stat"><b class="num" id="sShelf">–</b><span>סלילים במלאי</span></div>
-      <div class="stat"><b class="num" id="sKg">–</b><span>ק"ג במלאי</span></div>
+      <div class="stat"><b class="num" id="sShelf">–</b><span>סלילים במלאי (כולל AMS)</span></div>
+      <div class="stat"><b class="num" id="sKg">–</b><span>ק"ג במלאי (כולל AMS)</span></div>
       <div class="stat"><b class="num" id="sLow">–</b><span>סוגים בלי גליל חלופי</span></div>
     </div>
 
     <h2>טעון ב-AMS</h2>
     <div class="slots" id="slots"></div>
 
-    <h2>מלאי זמין</h2>
+    <h2>כל המלאי</h2>
     <div class="toolbar">
       <input id="search" type="search" placeholder="חיפוש לפי חומר, צבע או מותג">
       <span id="chips"></span>
@@ -276,8 +276,8 @@ function renderStats() {
   const gs = groups();
   const shelf = spools.filter(s => !inAms(s));
   $("sAms").textContent = spools.length - shelf.length;
-  $("sShelf").textContent = shelf.length;
-  $("sKg").textContent = kg(sumG(shelf));
+  $("sShelf").textContent = spools.length;
+  $("sKg").textContent = kg(sumG(spools));
   $("sLow").textContent = gs.filter(g => g.ams.length && !g.shelf.length).length;
 }
 
@@ -312,14 +312,14 @@ function renderChips() {
 
 function renderGroups() {
   const q = $("search").value.trim().toLowerCase();
-  let gs = groups().filter(g => g.shelf.length);
+  let gs = groups();
   if (filterMat) gs = gs.filter(g => g.sample.material === filterMat);
   if (q) gs = gs.filter(g => [g.sample.brand, productOf(g.sample), g.sample.color_name, g.sample.material].join(" ").toLowerCase().includes(q));
   gs.sort((a, b) => (a.sample.brand || "תת").localeCompare(b.sample.brand || "תת") || productOf(a.sample).localeCompare(productOf(b.sample)) || (a.sample.color_name || "").localeCompare(b.sample.color_name || ""));
   const box = $("groups");
-  if (!gs.length) { box.replaceChildren(el("div", { class: "empty" }, "אין מלאי במדף")); return; }
+  if (!gs.length) { box.replaceChildren(el("div", { class: "empty" }, "לא נמצאו סלילים")); return; }
   box.replaceChildren(...gs.map(g => {
-    const s = g.sample, total = sumG(g.shelf), cap = g.shelf.reduce((t, x) => t + (x.initial_weight_g || 1000), 0);
+    const s = g.sample, total = sumG(g.all), cap = g.all.reduce((t, x) => t + (x.initial_weight_g || 1000), 0);
     const p = cap ? total / cap * 100 : null;
     const low = isLow(total, null);
     const row = el("div", { class: "row", onclick: e => { if (e.target.closest("button,input,select")) return; openGroup = openGroup === g.key ? null : g.key; renderGroups(); } },
@@ -327,9 +327,10 @@ function renderGroups() {
       el("div", {},
         el("div", { style: "font-weight:600" }, fullName(s)),
         el("div", { class: "sub" }, el("span", { class: "tag brand" }, s.brand || "ללא מותג"), " ",
-          g.ams.length ? el("span", { class: "tag" }, "+" + g.ams.length + " ב-" + g.ams.map(x => slotLabel(x.location)).join(", ")) : null, " ",
+          g.ams.length ? el("span", { class: "tag" }, "ב-AMS: " + g.ams.map(x => slotLabel(x.location)).join(", ")) : null, " ",
+          g.ams.length ? el("span", { class: "tag" }, g.shelf.length + " במדף") : null, " ",
           low ? el("span", { class: "tag amber" }, "מלאי נמוך") : null)),
-      el("div", { class: "count num" }, g.shelf.length, el("small", {}, "סלילים")),
+      el("div", { class: "count num" }, g.all.length, el("small", {}, "סלילים")),
       el("div", { class: "weight num" }, `${kg(total)} ק"ג`, bar(p, low)));
     if (openGroup === g.key) row.append(spoolList(g));
     return row;
@@ -338,15 +339,15 @@ function renderGroups() {
 
 function spoolList(g) {
   const wrap = el("div", { class: "spools" });
-  for (const s of g.shelf) {
+  for (const s of [...g.ams, ...g.shelf]) {
     const line = el("div", { class: "sp" },
-      el("span", { class: "where" }, s.status === "sealed" ? "סגור" : "פתוח"),
+      el("span", { class: "where" }, inAms(s) ? slotLabel(s.location) : (s.status === "sealed" ? "במדף · סגור" : "במדף · פתוח")),
       el("span", { class: "num" }, `${grams(s.remaining_g)} / ${grams(s.initial_weight_g)} ג'`));
     if (isAdmin) {
       const inp = el("input", { class: "g num", type: "number", min: "0", value: s.remaining_g ?? "" });
       inp.addEventListener("change", () => updateSpool(s.id, { remaining_g: inp.value === "" ? null : Number(inp.value), status: "active" }));
       line.append(el("span", { class: "hover-actions" }, inp,
-        s.rfid ? null : el("button", { class: "small", onclick: () => moveToAms(s) }, "העבר ל-AMS"),
+        s.rfid ? null : inAms(s) ? el("button", { class: "small", onclick: () => updateSpool(s.id, { location: "shelf" }) }, "החזר למדף") : el("button", { class: "small", onclick: () => moveToAms(s) }, "העבר ל-AMS"),
         el("button", { class: "small", onclick: () => updateSpool(s.id, { status: "empty", remaining_g: 0 }) }, "נגמר")));
     }
     wrap.append(line);
