@@ -160,3 +160,13 @@ revoke all on function public.get_camera_frame(text) from public;
 revoke all on function public.set_camera_password(text) from public;
 grant execute on function public.get_camera_frame(text) to anon, authenticated;
 grant execute on function public.set_camera_password(text) to authenticated;
+
+-- Set the viewing password from the Mac (service role only), no site login needed.
+create or replace function public.set_camera_password_service(pass text)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if pass is null or length(pass) < 4 then raise exception 'password too short'; end if;
+  update public.camera_frame set pass_hash = crypt(pass, gen_salt('bf', 8)) where id = 1;
+end $$;
+revoke all on function public.set_camera_password_service(text) from public, anon, authenticated;
+grant execute on function public.set_camera_password_service(text) to service_role;
