@@ -501,7 +501,9 @@ async function camTick() {
   if (camVideo) {
     // iPhone browsers can drop the stream without an error event: no picture after 12 s means reconnect.
     const img = $("camImg");
-    if (Date.now() - camVideoStart > 12000 && !(img.complete && img.naturalWidth > 0)) videoDropped("מתחבר מחדש לווידאו…");
+    // (A streaming image never counts as "complete", so only check that a first frame arrived.)
+    if (img.naturalWidth > 0) { camFails = 0; $("camWait").hidden = true; return; }
+    if (Date.now() - camVideoStart > 12000) videoDropped("מתחבר מחדש לווידאו…");
     else return;
   }
   const { data, error } = await sb.rpc("get_camera_frame", { pass: camPass });
@@ -541,6 +543,7 @@ async function tryVideo(url) {
     const img = $("camImg");
     img.onerror = () => { if (camVideo) videoDropped("מתחבר מחדש לווידאו…"); };
     img.onload = () => { $("camWait").hidden = true; camFails = 0; };
+    img.removeAttribute("src");
     img.src = url + "/stream.mjpg?t=" + encodeURIComponent(token);
     camVideo = true; camVideoStart = Date.now();
     $("camWait").hidden = false; $("camWait").textContent = "מתחבר לווידאו…";
