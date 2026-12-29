@@ -496,6 +496,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click
 // ---------- live camera ----------
 let camTimer = null, camPass = sessionStorage.getItem("camPass") || "";
 async function camTick() {
+  if (camVideo) return;
   const { data, error } = await sb.rpc("get_camera_frame", { pass: camPass });
   if (error) { $("camInfo").textContent = "שגיאה בטעינה, מנסה שוב…"; return; }
   if (!data.ok) {
@@ -504,6 +505,8 @@ async function camTick() {
     $("camErr").textContent = data.configured ? "סיסמה שגויה" : "עדיין לא הוגדרה סיסמת צפייה";
     return;
   }
+  if (data.stream_url && !camVideo && !camVideoFailed) tryVideo(data.stream_url);
+  if (camVideo) return;
   const age = data.taken_at ? (Date.now() - new Date(data.taken_at).getTime()) / 1000 : Infinity;
   if (data.jpeg && age < 120) {
     $("camImg").src = "data:image/jpeg;base64," + data.jpeg;
@@ -515,14 +518,34 @@ async function camTick() {
     $("camInfo").textContent = "";
   }
 }
-let camSince = 0;
+let camSince = 0, camVideo = false, camVideoFailed = false, camTrying = false;
+async function tryVideo(url) {
+  if (camTrying) return; camTrying = true;
+  try {
+    const r = await fetch(url + "/auth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pass: camPass }) });
+    if (!r.ok) throw new Error("auth " + r.status);
+    const { token } = await r.json();
+    const img = $("camImg");
+    img.onerror = () => { camVideo = false; camVideoFailed = true; $("camInfo").textContent = "הווידאו נותק, עובר לתמונות"; };
+    img.onload = () => { $("camWait").hidden = true; };
+    img.src = url + "/stream.mjpg?t=" + encodeURIComponent(token);
+    camVideo = true;
+    $("camWait").hidden = false; $("camWait").textContent = "מתחבר לווידאו…";
+    $("camInfo").textContent = "וידאו חי";
+  } catch (e) { camVideoFailed = true; }
+  finally { camTrying = false; }
+}
 const waitedLong = () => Date.now() - camSince > 45000;
 function camStart() {
   if (!camPass) { $("camLock").hidden = false; $("camView").hidden = true; return; }
   $("camLock").hidden = true; $("camView").hidden = false;
   if (!camTimer) { camSince = Date.now(); camTick(); camTimer = setInterval(() => { if (!document.hidden) camTick(); }, 3000); }
 }
-function camStop() { clearInterval(camTimer); camTimer = null; }
+function camStop() {
+  clearInterval(camTimer); camTimer = null;
+  if (camVideo) { $("camImg").removeAttribute("src"); camVideo = false; }
+  camVideoFailed = false;
+}
 $("camGo").addEventListener("click", () => {
   camPass = $("camPass").value; $("camErr").textContent = "";
   if (!camPass) return;
