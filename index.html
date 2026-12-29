@@ -104,6 +104,7 @@ body.admin .admin-only{display:revert}
 .cam-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#ddd;font-size:15px;text-align:center;padding:20px}
 .err{color:#c0392b}
 .cam-wait[hidden]{display:none}
+.cam-frame img:not([src]){visibility:hidden}
 @media (max-width:700px){
   .stats{grid-template-columns:repeat(2,1fr)}
   .slots{grid-template-columns:repeat(2,1fr)}
@@ -495,8 +496,14 @@ document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click
 
 // ---------- live camera ----------
 let camTimer = null, camPass = sessionStorage.getItem("camPass") || "";
+let camVideoStart = 0;
 async function camTick() {
-  if (camVideo) return;
+  if (camVideo) {
+    // iPhone browsers can drop the stream without an error event: no picture after 12 s means reconnect.
+    const img = $("camImg");
+    if (Date.now() - camVideoStart > 12000 && !(img.complete && img.naturalWidth > 0)) videoDropped("מתחבר מחדש לווידאו…");
+    else return;
+  }
   const { data, error } = await sb.rpc("get_camera_frame", { pass: camPass });
   if (error) { $("camInfo").textContent = "שגיאה בטעינה, מנסה שוב…"; return; }
   if (!data.ok) {
@@ -505,7 +512,7 @@ async function camTick() {
     $("camErr").textContent = data.configured ? "סיסמה שגויה" : "עדיין לא הוגדרה סיסמת צפייה";
     return;
   }
-  if (data.stream_url && !camVideo && !camVideoFailed) tryVideo(data.stream_url);
+  if (data.stream_url && !camVideo && Date.now() >= camRetryAt) tryVideo(data.stream_url);
   if (camVideo) return;
   const age = data.taken_at ? (Date.now() - new Date(data.taken_at).getTime()) / 1000 : Infinity;
   if (data.jpeg && age < 120) {
@@ -518,7 +525,13 @@ async function camTick() {
     $("camInfo").textContent = "";
   }
 }
-let camSince = 0, camVideo = false, camVideoFailed = false, camTrying = false;
+let camSince = 0, camVideo = false, camRetryAt = 0, camFails = 0, camTrying = false;
+function videoDropped(msg) {
+  camVideo = false; camFails++;
+  camRetryAt = Date.now() + (camFails < 3 ? 2000 : 30000);
+  $("camImg").removeAttribute("src");
+  $("camWait").hidden = false; $("camWait").textContent = msg;
+}
 async function tryVideo(url) {
   if (camTrying) return; camTrying = true;
   try {
@@ -526,13 +539,13 @@ async function tryVideo(url) {
     if (!r.ok) throw new Error("auth " + r.status);
     const { token } = await r.json();
     const img = $("camImg");
-    img.onerror = () => { camVideo = false; camVideoFailed = true; $("camInfo").textContent = "הווידאו נותק, עובר לתמונות"; };
-    img.onload = () => { $("camWait").hidden = true; };
+    img.onerror = () => { if (camVideo) videoDropped("מתחבר מחדש לווידאו…"); };
+    img.onload = () => { $("camWait").hidden = true; camFails = 0; };
     img.src = url + "/stream.mjpg?t=" + encodeURIComponent(token);
-    camVideo = true;
+    camVideo = true; camVideoStart = Date.now();
     $("camWait").hidden = false; $("camWait").textContent = "מתחבר לווידאו…";
     $("camInfo").textContent = "וידאו חי";
-  } catch (e) { camVideoFailed = true; }
+  } catch (e) { camFails++; camRetryAt = Date.now() + (camFails < 3 ? 3000 : 30000); }
   finally { camTrying = false; }
 }
 const waitedLong = () => Date.now() - camSince > 45000;
@@ -544,8 +557,15 @@ function camStart() {
 function camStop() {
   clearInterval(camTimer); camTimer = null;
   if (camVideo) { $("camImg").removeAttribute("src"); camVideo = false; }
-  camVideoFailed = false;
+  camRetryAt = 0; camFails = 0;
 }
+// Phones drop the stream when locked or in the background: stop it there, reconnect on return.
+document.addEventListener("visibilitychange", () => {
+  if ($("tab-cam").hidden || !camPass) return;
+  if (document.hidden) { if (camVideo) { camVideo = false; $("camImg").removeAttribute("src"); } }
+  else { camRetryAt = 0; camFails = 0; $("camWait").hidden = false; $("camWait").textContent = "מתחבר מחדש…"; camTick(); }
+});
+window.addEventListener("pageshow", e => { if (e.persisted && !$("tab-cam").hidden && camPass) { camVideo = false; camRetryAt = 0; camTick(); } });
 $("camGo").addEventListener("click", () => {
   camPass = $("camPass").value; $("camErr").textContent = "";
   if (!camPass) return;
