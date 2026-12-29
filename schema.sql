@@ -116,3 +116,47 @@ create table if not exists public.worker_kv (
 alter table public.worker_kv enable row level security;
 revoke all on public.worker_kv from anon, authenticated;
 grant all on public.worker_kv to service_role;
+
+-- ---------- Live camera (password-protected) ----------
+-- The Mac uploads the latest frame here (service role) only while someone is watching.
+-- Nobody can read the table directly; viewers call get_camera_frame(password).
+create extension if not exists pgcrypto with schema extensions;
+create table if not exists public.camera_frame (
+  id int primary key default 1 check (id = 1),
+  jpeg text,
+  taken_at timestamptz,
+  last_viewed timestamptz,
+  pass_hash text
+);
+insert into public.camera_frame (id) values (1) on conflict do nothing;
+alter table public.camera_frame enable row level security;
+revoke all on public.camera_frame from anon, authenticated;
+grant all on public.camera_frame to service_role;
+
+create or replace function public.get_camera_frame(pass text)
+returns json language plpgsql security definer set search_path = public, extensions as $$
+declare r public.camera_frame;
+begin
+  select * into r from public.camera_frame where id = 1;
+  if r.pass_hash is null or pass is null or crypt(pass, r.pass_hash) <> r.pass_hash then
+    perform pg_sleep(1);
+    return json_build_object('ok', false, 'configured', r.pass_hash is not null);
+  end if;
+  update public.camera_frame set last_viewed = now() where id = 1;
+  return json_build_object('ok', true, 'jpeg', r.jpeg, 'taken_at', r.taken_at);
+end $$;
+
+create or replace function public.set_camera_password(pass text)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not exists (select 1 from public.admins where user_id = auth.uid()) then
+    raise exception 'admins only';
+  end if;
+  if pass is null or length(pass) < 4 then raise exception 'password too short'; end if;
+  update public.camera_frame set pass_hash = crypt(pass, gen_salt('bf', 8)) where id = 1;
+end $$;
+
+revoke all on function public.get_camera_frame(text) from public;
+revoke all on function public.set_camera_password(text) from public;
+grant execute on function public.get_camera_frame(text) to anon, authenticated;
+grant execute on function public.set_camera_password(text) to authenticated;

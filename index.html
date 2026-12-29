@@ -97,6 +97,13 @@ th{color:var(--muted);font-weight:500;border-top:none}
 .admin-only{display:none}
 body.admin .admin-only{display:revert}
 .hover-actions{display:flex;gap:4px}
+.cam-lock,.cam-admin{max-width:420px;margin:18px 0;padding:16px;border:1px solid var(--line,#ddd);border-radius:10px}
+.cam-row{display:flex;gap:8px}.cam-row input{flex:1}
+.cam-frame{position:relative;background:#111;border-radius:10px;overflow:hidden;aspect-ratio:1680/1080;max-width:980px}
+.cam-frame img{width:100%;height:100%;object-fit:contain;display:block}
+.cam-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#ddd;font-size:15px;text-align:center;padding:20px}
+.err{color:#c0392b}
+.cam-wait[hidden]{display:none}
 @media (max-width:700px){
   .stats{grid-template-columns:repeat(2,1fr)}
   .slots{grid-template-columns:repeat(2,1fr)}
@@ -119,6 +126,7 @@ body.admin .admin-only{display:revert}
   <div class="tabs" role="tablist">
     <button data-tab="inv" class="active">מלאי</button>
     <button data-tab="prints">הדפסות ובזבוז</button>
+    <button data-tab="cam">שידור חי</button>
   </div>
 
   <section id="tab-inv">
@@ -151,6 +159,30 @@ body.admin .admin-only{display:revert}
       <thead><tr><th>תאריך</th><th>הדפסה</th><th>חומר</th><th class="num">גרם</th><th>תוצאה</th></tr></thead>
       <tbody id="log"></tbody>
     </table>
+  </section>
+  <section id="tab-cam" hidden>
+    <div id="camLock" class="cam-lock">
+      <p>הצפייה בשידור החי מוגנת בסיסמה.</p>
+      <div class="cam-row">
+        <input id="camPass" type="password" placeholder="סיסמת צפייה" autocomplete="current-password">
+        <button class="primary" id="camGo">צפייה</button>
+      </div>
+      <p class="err" id="camErr"></p>
+    </div>
+    <div id="camView" hidden>
+      <div class="cam-frame"><img id="camImg" alt="שידור חי מהמדפסת"><div id="camWait" class="cam-wait">מתחבר למצלמה… זה יכול לקחת עד חצי דקה</div></div>
+      <p class="note" id="camInfo"></p>
+      <button class="ghost" id="camLockBtn">נעילה</button>
+    </div>
+    <div class="admin-only cam-admin">
+      <b>סיסמת צפייה</b>
+      <p class="note">רק מי שיש לו את הסיסמה הזו יוכל לצפות. שינוי הסיסמה מבטל את הישנה.</p>
+      <div class="cam-row">
+        <input id="camNewPass" type="password" placeholder="סיסמה חדשה (לפחות 4 תווים)" autocomplete="new-password">
+        <button class="primary" id="camSetPass">שמירת סיסמה</button>
+      </div>
+      <p class="note" id="camSetMsg"></p>
+    </div>
   </section>
   <p class="note" id="updated"></p>
 </main>
@@ -457,7 +489,57 @@ async function refreshAuth() {
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
   $("tab-inv").hidden = b.dataset.tab !== "inv"; $("tab-prints").hidden = b.dataset.tab !== "prints";
+  $("tab-cam").hidden = b.dataset.tab !== "cam";
+  if (b.dataset.tab === "cam") camStart(); else camStop();
 }));
+
+// ---------- live camera ----------
+let camTimer = null, camPass = sessionStorage.getItem("camPass") || "";
+async function camTick() {
+  const { data, error } = await sb.rpc("get_camera_frame", { pass: camPass });
+  if (error) { $("camInfo").textContent = "שגיאה בטעינה, מנסה שוב…"; return; }
+  if (!data.ok) {
+    camStop(); camPass = ""; sessionStorage.removeItem("camPass");
+    $("camView").hidden = true; $("camLock").hidden = false;
+    $("camErr").textContent = data.configured ? "סיסמה שגויה" : "עדיין לא הוגדרה סיסמת צפייה";
+    return;
+  }
+  const age = data.taken_at ? (Date.now() - new Date(data.taken_at).getTime()) / 1000 : Infinity;
+  if (data.jpeg && age < 120) {
+    $("camImg").src = "data:image/jpeg;base64," + data.jpeg;
+    $("camWait").hidden = true;
+    $("camInfo").textContent = "עודכן לפני " + Math.max(0, Math.round(age)) + " שניות";
+  } else {
+    $("camWait").hidden = false;
+    $("camWait").textContent = waitedLong() ? "המצלמה לא משדרת כרגע. צריך שהמחשב בבית יהיה דלוק, ש-Bambu Studio יהיה פתוח ושה-Go Live יהיה דלוק" : "מתחבר למצלמה… זה יכול לקחת עד חצי דקה";
+    $("camInfo").textContent = "";
+  }
+}
+let camSince = 0;
+const waitedLong = () => Date.now() - camSince > 45000;
+function camStart() {
+  if (!camPass) { $("camLock").hidden = false; $("camView").hidden = true; return; }
+  $("camLock").hidden = true; $("camView").hidden = false;
+  if (!camTimer) { camSince = Date.now(); camTick(); camTimer = setInterval(() => { if (!document.hidden) camTick(); }, 3000); }
+}
+function camStop() { clearInterval(camTimer); camTimer = null; }
+$("camGo").addEventListener("click", () => {
+  camPass = $("camPass").value; $("camErr").textContent = "";
+  if (!camPass) return;
+  sessionStorage.setItem("camPass", camPass); $("camPass").value = ""; camStart();
+});
+$("camPass").addEventListener("keydown", e => { if (e.key === "Enter") $("camGo").click(); });
+$("camLockBtn").addEventListener("click", () => {
+  camStop(); camPass = ""; sessionStorage.removeItem("camPass"); $("camImg").removeAttribute("src");
+  $("camView").hidden = true; $("camLock").hidden = false;
+});
+$("camSetPass").addEventListener("click", async () => {
+  const p = $("camNewPass").value;
+  if (p.length < 4) { $("camSetMsg").textContent = "הסיסמה צריכה לפחות 4 תווים"; return; }
+  const { error } = await sb.rpc("set_camera_password", { pass: p });
+  $("camSetMsg").textContent = error ? "השמירה נכשלה: " + error.message : "הסיסמה נשמרה ✓";
+  if (!error) $("camNewPass").value = "";
+});
 $("search").addEventListener("input", renderGroups);
 $("addBtn").addEventListener("click", () => { fillDrawer(); openDrawer("drawer", "drawerBg"); });
 $("closeDrawer").addEventListener("click", () => closeDrawer("drawer", "drawerBg"));
